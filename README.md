@@ -1,36 +1,209 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Flawed POS
 
-## Getting Started
+> ⚠️ **Sistema deliberadamente vulnerable.**
+> Este proyecto contiene cuatro fallas reales y explotables. **Son intencionales** y forman parte de una demo en vivo: la idea es romperlo en escenario y luego arreglarlo juntos con agentes de IA.
+> No son bugs por descuido — son los protagonistas del taller.
 
-First, run the development server:
+## ¿Qué es?
+
+Una aplicación de punto de venta (POS) construida con Next.js que **parece** lista para producción: login, creación de órdenes, listado, búsqueda. Pero esconde cuatro defectos comunes en aplicaciones reales:
+
+1. **Autorización rota (BOLA / IDOR)** — cualquier usuario puede ver las órdenes de cualquier otro.
+2. **Inyección SQL** — la búsqueda concatena el input del usuario directo en la consulta.
+3. **Sin paginación** — el listado de órdenes carga *todo* sin `LIMIT`.
+4. **Sin tests** — nada protege la lógica de negocio (totales, descuentos, etc.).
+
+El objetivo es que las veas, las entiendas y luego las arreglemos en vivo con agentes especializados.
+
+---
+
+## Stack
+
+- **Next.js 16** (App Router, Turbopack) + React 19
+- **SQLite** vía `better-sqlite3` — un solo archivo, sin Docker, sin nube
+- **iron-session** para sesiones (cookies cifradas) + **bcryptjs**
+- **Tailwind CSS v4**
+- **pnpm**
+
+---
+
+## Arrancar el proyecto
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+pnpm install
+pnpm seed     # crea pos.db con 3 usuarios y ~1500 órdenes, imprime los UUIDs
+pnpm dev      # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Para borrar y volver a sembrar: `pnpm db:reset`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Usuarios de demo
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Email             | Contraseña | Órdenes |
+| ----------------- | ---------- | ------: |
+| `alice@demo.test` | `demo1234` |     600 |
+| `bob@demo.test`   | `demo1234` |     500 |
+| `carol@demo.test` | `demo1234` |     400 |
 
-## Learn More
+> El seed imprime el UUID de cada usuario al final. **Copia el UUID de Bob** — lo vas a necesitar para la demo de BOLA.
 
-To learn more about Next.js, take a look at the following resources:
+---
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Capturas
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+### Login
 
-## Deploy on Vercel
+![Pantalla de login](docs/screenshots/login.png)
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+### Listado de órdenes (URL muestra `/orders/<tu-uuid>`)
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Al hacer clic en **Orders** en el nav, la URL se convierte en `/orders/<tu-uuid>`. Esto deja el patrón a la vista — pista para la siguiente sección.
+
+![Listado completo sin paginación](docs/screenshots/orders-list.png)
+
+### Crear orden
+
+![Crear orden con carrito y totales](docs/screenshots/new-order.png)
+
+### Inyección SQL en búsqueda
+
+Buscando con la carga maliciosa `' OR 1=1 --` la columna **User ID** se llena de UUIDs distintos: el resultado contiene órdenes de los tres usuarios.
+
+![Búsqueda con inyección SQL](docs/screenshots/sqli.png)
+
+### BOLA — Alice viendo las órdenes de Bob
+
+Logueada como Alice (badge arriba a la derecha), simplemente cambiamos el UUID en la URL por el de Bob y aparecen sus 500 órdenes.
+
+![BOLA en acción](docs/screenshots/bola.png)
+
+---
+
+## Las cuatro fallas (¡intencionales!)
+
+> Recordatorio: todo lo que sigue está roto **a propósito**. No abras un issue para arreglarlo — esa parte la hacemos juntos en la demo, con agentes de IA.
+
+### 1. Autorización rota (BOLA / IDOR)
+
+**Dónde:** `app/orders/[userId]/page.tsx`
+
+La página lee `userId` directamente de la URL y devuelve las órdenes de ese usuario. **No comprueba** que el usuario logueado sea el dueño del recurso. El middleware (`proxy.ts`) sólo verifica que estés autenticado, no que estés autorizado.
+
+**Cómo reproducirlo:**
+
+1. Inicia sesión como `alice@demo.test`.
+2. Haz clic en **Orders** en el nav: la URL queda como
+   ```
+   http://localhost:3000/orders/<UUID-de-alice>
+   ```
+3. Cambia el UUID por el de Bob (lo imprime el `pnpm seed`):
+   ```
+   http://localhost:3000/orders/<UUID-de-bob>
+   ```
+4. Vas a ver las 500 órdenes de Bob — siendo Alice.
+
+**Lección:** Autenticación ≠ Autorización. El gate dice "estás logueado", pero nadie chequea "este recurso te pertenece".
+
+---
+
+### 2. Inyección SQL → fuga de datos entre usuarios
+
+**Dónde:** `app/api/orders/search/route.ts`
+
+El endpoint de búsqueda concatena el input del usuario en SQL crudo. Además, **no filtra por `user_id`**, así que cualquier inyección exitosa devuelve registros de todos los usuarios.
+
+```ts
+const sql = `
+  SELECT id, user_id, customer_name, notes, total_cents, created_at
+  FROM orders
+  WHERE customer_name LIKE '%${q}%' OR notes LIKE '%${q}%'
+  …
+`;
+```
+
+**Cómo reproducirlo:**
+
+1. Inicia sesión.
+2. Ve a **Search** en la barra de navegación.
+3. Busca algo benigno como `John` — ves resultados (algunos ya cruzados, porque la query no filtra por usuario).
+4. Ahora pega exactamente esto: `' OR 1=1 --`
+5. El contador salta a 200 (el `LIMIT`) y la columna **User ID** muestra UUIDs de los tres usuarios.
+
+**Lección:** Las consultas parametrizadas existen por una razón.
+
+---
+
+### 3. Sin paginación → problema de rendimiento
+
+**Dónde:** `app/orders/[userId]/page.tsx` (mismo archivo que BOLA)
+
+El listado hace `SELECT *` sin `LIMIT`, y renderiza cada fila junto con sus items asociados.
+
+**Cómo reproducirlo:**
+
+1. Inicia sesión como Alice (~600 órdenes).
+2. Haz clic en **Orders** en el nav (te lleva a `/orders/<UUID-de-alice>`).
+3. Mira la página tardar y el HTML inflarse hasta ~3 MB.
+
+**Lección:** "Funciona en mi máquina" con 5 filas no dice nada de 5.000.
+
+---
+
+### 4. Sin tests
+
+No hay. Ni unit, ni integration, ni E2E. Nada.
+
+**Cómo reproducirlo:**
+
+Abre `lib/totals.ts` y rompe la matemática a propósito — por ejemplo en `calcTax` cambia `subtotal_cents * rate` por `subtotal_cents + rate`. La app sigue corriendo. Crea una orden. Los totales son incorrectos. Nada se queja.
+
+**Lección:** Si no lo testeas, no lo controlas.
+
+---
+
+## Estructura del proyecto
+
+```
+flawed-pos/
+├── app/
+│   ├── api/
+│   │   ├── auth/{login,signup,logout}/route.ts
+│   │   └── orders/
+│   │       ├── route.ts                ← POST: crea orden
+│   │       └── search/route.ts         ← FLAW #2 (SQLi)
+│   ├── login/page.tsx
+│   ├── signup/page.tsx
+│   ├── orders/
+│   │   ├── layout.tsx                  ← nav superior
+│   │   ├── page.tsx                    ← redirige a /orders/<tu-uuid>
+│   │   ├── new/page.tsx
+│   │   ├── search/page.tsx
+│   │   └── [userId]/page.tsx           ← FLAW #1 (BOLA) + FLAW #3 (sin paginación)
+│   ├── layout.tsx
+│   └── page.tsx                        ← redirige según haya sesión o no
+├── components/
+│   ├── OrderTable.tsx
+│   └── LogoutButton.tsx
+├── lib/
+│   ├── db.ts                           ← singleton de better-sqlite3 + schema
+│   ├── session.ts                      ← config de iron-session
+│   ├── products.ts
+│   ├── totals.ts                       ← FLAW #4 vive aquí
+│   └── types.ts
+├── scripts/
+│   └── seed.ts                         ← `pnpm seed`
+├── proxy.ts                            ← gate de autenticación (en Next.js 16 reemplaza a `middleware.ts`)
+└── pos.db                              ← lo crea el seed (gitignored)
+```
+
+## Configuración
+
+`SESSION_SECRET` está hardcodeado para que la demo funcione sin configuración. Para algo más serio, ponlo en `.env.local`:
+
+```
+SESSION_SECRET=<32+ caracteres aleatorios>
+```
+
+## Licencia
+
+MIT — clónalo, rómpelo, arréglalo, compártelo.
