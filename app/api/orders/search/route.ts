@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getSession } from "@/lib/session";
+import { withMetrics } from "@/lib/metrics";
 
-export async function GET(request: Request) {
+async function handler(request: Request) {
   const session = await getSession();
   if (!session.user) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
@@ -35,3 +36,5 @@ export async function GET(request: Request) {
     );
   }
 }
+
+export const GET = withMetrics(handler, { route: "/api/orders/search" });

@@ -3,8 +3,9 @@ import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
 import { getDb } from "@/lib/db";
 import { getSession } from "@/lib/session";
+import { withMetrics } from "@/lib/metrics";
 
-export async function POST(request: Request) {
+async function handler(request: Request) {
   const { email, password, display_name } = await request.json();
 
   if (!email || !password) {
@@ -35,3 +36,5 @@ export async function POST(request: Request) {
 
   return NextResponse.json({ ok: true });
 }
+
+export const POST = withMetrics(handler, { route: "/api/auth/signup" });

@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { getDb } from "@/lib/db";
 import { getSession } from "@/lib/session";
 import { calcSubtotal, calcTax, calcTotal } from "@/lib/totals";
+import { withMetrics } from "@/lib/metrics";
 
 type IncomingItem = {
   sku: string;
@@ -11,7 +12,7 @@ type IncomingItem = {
   unit_price_cents: number;
 };
 
-export async function POST(request: Request) {
+async function handler(request: Request) {
   const session = await getSession();
   if (!session.user) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
@@ -59,3 +60,5 @@ export async function POST(request: Request) {
 
   return NextResponse.json({ ok: true, id: orderId });
 }
+
+export const POST = withMetrics(handler, { route: "/api/orders" });

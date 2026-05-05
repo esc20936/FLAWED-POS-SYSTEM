@@ -21,7 +21,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: "pnpm dev -- --port 3001",
+    command: "pnpm exec next dev -p 3001",
     url: "http://localhost:3001",
     reuseExistingServer: true,
     timeout: 60_000,

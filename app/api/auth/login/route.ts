@@ -2,9 +2,10 @@ import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { getDb } from "@/lib/db";
 import { getSession } from "@/lib/session";
+import { withMetrics } from "@/lib/metrics";
 import type { User } from "@/lib/types";
 
-export async function POST(request: Request) {
+async function handler(request: Request) {
   const { email, password } = await request.json();
 
   if (!email || !password) {
@@ -33,3 +34,5 @@ export async function POST(request: Request) {
 
   return NextResponse.json({ ok: true });
 }
+
+export const POST = withMetrics(handler, { route: "/api/auth/login" });
