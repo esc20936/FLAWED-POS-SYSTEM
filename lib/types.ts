@@ -28,3 +28,17 @@ export type OrderItem = {
 };
 
 export type OrderWithItems = Order & { items: OrderItem[] };
+
+export type PaginationMeta = {
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPrevPage: boolean;
+};
+
+export type OrdersPage = {
+  orders: OrderWithItems[];
+  meta: PaginationMeta;
+};

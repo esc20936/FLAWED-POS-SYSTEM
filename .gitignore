@@ -45,3 +45,15 @@ pos.db
 pos.db-journal
 pos.db-shm
 pos.db-wal
+
+# claude code session state
+.claude/
+
+# dev server log
+.dev-server.log
+
+# playwright artifacts
+/test-results/
+/playwright-report/
+/blob-report/
+tests/.auth/

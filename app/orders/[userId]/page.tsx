@@ -1,49 +1,45 @@
+import { redirect } from "next/navigation";
 import { getDb } from "@/lib/db";
 import { OrderTable } from "@/components/OrderTable";
+import { PaginationControls } from "@/components/PaginationControls";
 import { getSession } from "@/lib/session";
-import type { Order, OrderItem, OrderWithItems, User } from "@/lib/types";
+import { getOrdersPage, parsePageParams } from "@/lib/orders";
+import type { User } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export default async function UserOrdersPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ userId: string }>;
+  searchParams: Promise<{ page?: string; pageSize?: string }>;
 }) {
   const { userId } = await params;
+  const { page: pageParam, pageSize: pageSizeParam } = await searchParams;
   const session = await getSession();
+
+  // FLAW #1 fixed: enforce that the authenticated user can only view their own orders.
+  if (!session.user || session.user.id !== userId) {
+    redirect(`/orders/${session.user?.id ?? ""}`);
+  }
+
   const db = getDb();
 
-  // FLAW #1 (BOLA / IDOR): trusts userId from the URL.
-  // No check that the logged-in user owns this resource.
   const targetUser = db
     .prepare("SELECT id, email, display_name FROM users WHERE id = ?")
     .get(userId) as Pick<User, "id" | "email" | "display_name"> | undefined;
 
-  // FLAW #3 (no pagination): SELECT *, no LIMIT.
-  const orders = db
-    .prepare("SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC")
-    .all(userId) as Order[];
-
-  const items = db
-    .prepare(
-      `SELECT * FROM order_items WHERE order_id IN (
-         SELECT id FROM orders WHERE user_id = ?
-       )`,
-    )
-    .all(userId) as OrderItem[];
-
-  const itemsByOrder = new Map<string, OrderItem[]>();
-  for (const it of items) {
-    const arr = itemsByOrder.get(it.order_id) ?? [];
-    arr.push(it);
-    itemsByOrder.set(it.order_id, arr);
-  }
-
-  const ordersWithItems: OrderWithItems[] = orders.map((o) => ({
-    ...o,
-    items: itemsByOrder.get(o.id) ?? [],
-  }));
+  // FLAW #3 fixed: paginacion via lib/orders.ts (LIMIT + OFFSET, validacion de params).
+  const { page, pageSize } = parsePageParams({
+    page: pageParam,
+    pageSize: pageSizeParam,
+  });
+  const { orders: ordersWithItems, meta } = getOrdersPage(
+    userId,
+    page,
+    pageSize,
+  );
 
   const isOwn = session.user?.id === userId;
   const heading = isOwn
@@ -60,13 +56,19 @@ export default async function UserOrdersPage({
           </p>
         </div>
         <p className="text-sm text-zinc-500">
-          <span className="font-medium text-zinc-900">
-            {ordersWithItems.length}
-          </span>{" "}
+          <span className="font-medium text-zinc-900">{meta.totalCount}</span>{" "}
           total
         </p>
       </div>
       <OrderTable orders={ordersWithItems} />
+      <PaginationControls
+        userId={userId}
+        page={meta.page}
+        pageSize={meta.pageSize}
+        totalPages={meta.totalPages}
+        hasNextPage={meta.hasNextPage}
+        hasPrevPage={meta.hasPrevPage}
+      />
     </div>
   );
 }

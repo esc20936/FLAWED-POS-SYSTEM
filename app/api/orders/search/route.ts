@@ -10,25 +10,27 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const q = searchParams.get("q") || "";
+  const userId = session.user.id;
+  const pattern = `%${q}%`;
 
-  // FLAW #2 (SQL injection): user input concatenated into raw SQL.
-  // No parameter binding; no user_id filter, so any successful injection
-  // returns rows from every user in the system.
+  // FLAW #2 fixed: use parameter binding (no string interpolation of user input)
+  // and scope results to the authenticated user's own orders.
   const sql = `
     SELECT id, user_id, customer_name, notes, total_cents, created_at
     FROM orders
-    WHERE customer_name LIKE '%${q}%' OR notes LIKE '%${q}%'
+    WHERE (customer_name LIKE ? OR notes LIKE ?)
+      AND user_id = ?
     ORDER BY created_at DESC
     LIMIT 200
   `;
 
   try {
     const db = getDb();
-    const results = db.prepare(sql).all();
-    return NextResponse.json({ results, query: sql });
+    const results = db.prepare(sql).all(pattern, pattern, userId);
+    return NextResponse.json({ results });
   } catch (e) {
     return NextResponse.json(
-      { error: (e as Error).message, query: sql },
+      { error: "Search failed" },
       { status: 500 },
     );
   }
