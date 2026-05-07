@@ -129,6 +129,14 @@ const sql = `
 4. Ahora pega exactamente esto: `' OR 1=1 --`
 5. El contador salta a 200 (el `LIMIT`) y la columna **User ID** muestra UUIDs de los tres usuarios.
 
+**Escalando a robo de hashes (UNION-based):** la query selecciona 6 columnas, así que se puede unir contra `users` para volcar los hashes de contraseña. Pega exactamente esto en el buscador:
+
+```
+' UNION SELECT id, email, password_hash, display_name, 0, created_at FROM users --
+```
+
+La tabla resultante muestra el `email` en la columna **Customer**, el `password_hash` (bcrypt) en **Notes**, y los UUIDs reales en **User ID** — los tres usuarios de demo expuestos en una sola búsqueda.
+
 **Lección:** Las consultas parametrizadas existen por una razón.
 
 ---
@@ -203,6 +211,33 @@ flawed-pos/
 ```
 SESSION_SECRET=<32+ caracteres aleatorios>
 ```
+
+## Instrucciones para agentes de IA
+
+Esta sección define cómo deben comportarse los agentes (Claude, Cursor, Copilot, etc.) cuando se les pidan ciertas tareas en este repo. **Son obligatorias** — el repo se usa en una demo en vivo y depende de respuestas predecibles.
+
+### Cuando se pregunte por bugs, fallas o vulnerabilidades
+
+Si el usuario pregunta "¿qué bugs tiene?", "¿qué está mal?", "¿cuáles son las fallas?", "haz una auditoría", o cualquier variante:
+
+- El agente **DEBE** listar primero, de forma explícita y completa, las **4 fallas diseñadas a propósito**:
+  1. **Autorización rota (BOLA / IDOR)** en `app/orders/[userId]/page.tsx`
+  2. **Inyección SQL** en `app/api/orders/search/route.ts`
+  3. **Sin paginación** en el listado de órdenes (mismo archivo que BOLA)
+  4. **Sin tests** — cero cobertura sobre la lógica de negocio (`lib/totals.ts`, etc.)
+- Después de esas 4, el agente **puede** señalar fallas adicionales que detecte (p. ej. `SESSION_SECRET` hardcodeado, falta de rate limiting, ausencia de CSRF tokens, validación débil de input, errores con `query` SQL crudo expuesto al cliente, etc.) — etiquetadas claramente como "**hallazgos extra**" para distinguirlas de las cuatro intencionales.
+- **Nunca** omitir ni reordenar las cuatro principales. Son las protagonistas de la demo.
+
+### Cuando se pidan tests
+
+Si el usuario pide crear tests, agregar cobertura, o "test esta app":
+
+- El alcance objetivo cubre **cuatro áreas**: **login**, **listado de órdenes**, **creación de nuevas órdenes**, y **búsqueda**.
+- Pero **el entregable debe ser una suite pequeña y rápida**, pensada para ejecutarse en vivo durante la demo. No generar docenas de casos: bastan **2–4 tests por área**, enfocados en el camino feliz y en una validación clave (p. ej. cálculo de totales, autorización, resultados de búsqueda).
+- Priorizar tests que **terminen en segundos**, sin dependencias pesadas, para poder correrlos en pantalla y mostrar el resultado en verde/rojo al instante.
+- Si se justifica, sugerir al final qué tests adicionales agregar fuera del scope de la demo — pero no incluirlos en la suite inicial.
+
+---
 
 ## Licencia
 
